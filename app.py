@@ -98,7 +98,17 @@ if api_key and st.session_state.assistant is None:
     with st.spinner("🔧 Loading encoder & learning code subspace projection matrix..."):
         try:
             encoder = SentenceTransformer("all-MiniLM-L6-v2")
-            pca = PCA(n_components=sub_dim)
+
+            # SAFE PCA dimensions
+            effective_dim = min(sub_dim, len(CODE_CORPUS))
+            if effective_dim < sub_dim:
+                st.warning(
+                    f"⚠️ Not enough samples ({len(CODE_CORPUS)}) for PCA {sub_dim} dims. "
+                    f"Using {effective_dim} instead."
+                )
+
+            pca = PCA(n_components=effective_dim)
+
             embs = encoder.encode(CODE_CORPUS)
             pca.fit(embs)
             P = pca.components_.T
@@ -107,9 +117,9 @@ if api_key and st.session_state.assistant is None:
             # Benchmark
             n = 500
             fv = np.random.randn(n, 384).astype(np.float32)
-            sv = np.random.randn(n, sub_dim).astype(np.float32)
+            sv = np.random.randn(n, effective_dim).astype(np.float32)
             qf = np.random.randn(384).astype(np.float32)
-            qs = np.random.randn(sub_dim).astype(np.float32)
+            qs = np.random.randn(effective_dim).astype(np.float32)
 
             t0 = time.perf_counter()
             for _ in range(100): fv @ qf
@@ -119,16 +129,19 @@ if api_key and st.session_state.assistant is None:
 
             speedup = (t1 - t0) / (t2 - t1)
 
+            # SAVE TO SESSION
             st.session_state.encoder = encoder
             st.session_state.P = P
             st.session_state.pca = pca
             st.session_state.var = var
-
             st.session_state.HF_MODEL = "meta-llama/Llama-3-8b-instruct"
             st.session_state.assistant = True
             st.session_state.metrics["speedup"] = f"{speedup:.1f}x"
 
-            st.success(f"✅ Subspace learned! Variance retained: {var:.1%} | Speedup: {speedup:.1f}x")
+            st.success(
+                f"✅ Subspace learned! Variance: {var:.1%} | "
+                f"Speedup: {speedup:.1f}x | Dims used: {effective_dim}"
+            )
 
         except Exception as e:
             st.error(f"Init error: {e}")
