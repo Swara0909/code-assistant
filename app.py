@@ -159,7 +159,8 @@ def hf_generate(prompt):
     resp.raise_for_status()
     out = resp.json()
 
-    if isinstance(out, list) and "generated_text" in outreturn out[0]["generated_text"]
+    if isinstance(out, list) and "generated_text" in out :
+        return out[0]["generated_text"]
 
     return str(out)
 
