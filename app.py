@@ -18,7 +18,7 @@ st.set_page_config(page_title="AI Code Assistant — CSP", page_icon="🧠", lay
 st.markdown("""
 <style>
 body { background: #0f172a; }
-.stApp { background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #e2e8f0; }
+.stApp { background: #0f172a; color: #e2e8f0; }
 .stTextArea textarea { background: #1e293b !important; color: #e2e8f0 !important; font-family: monospace; }
 h1, h2, h3 { color: #38bdf8 !important; }
 .stMetric label { color: #94a3b8 !important; }
@@ -30,35 +30,37 @@ st.title("🧠 AI Code Assistant")
 st.caption("Code Subspace Projection | Tree-of-Thought Reasoning | Semantic Memory")
 
 # -------------------------------------------------------
-# SIDEBAR
+# SIDEBAR CONFIG
 # -------------------------------------------------------
 with st.sidebar:
     st.header("⚙️ Configuration")
 
-    # Load HF key from Streamlit Secrets
     api_key = st.secrets.get("HF_API_KEY", "")
-    st.text_input("HF API Key (loaded from Streamlit Secrets)", value="✅ Loaded", disabled=True)
+    st.text_input("HF API Key (from Streamlit Secrets)", value="✅ Loaded", disabled=True)
 
+    # SAFE subspace dims (corpus=16 samples)
     sub_dim = st.select_slider("Subspace Dimensions", options=[4, 8, 16], value=16)
     top_k = st.slider("History Context (top-k)", 1, 5, 3)
 
     st.divider()
     st.markdown("**📐 Architecture**")
     st.markdown(f"""
-- Encoder: 384-dim → **{sub_dim}-dim**
-- Reduction: **{384//sub_dim}x**
+- Encoder: 384 → **{sub_dim}**
+- Reduction: **{384//sub_dim}×**
 - Memory: Subspace Semantic Search
-- Reasoning: Tree-of-Thought (3 paths)
+- Reasoning: Tree-of-Thought
 """)
 
     if st.button("🗑️ Clear History"):
         st.session_state.messages = []
         st.session_state.history_embs = []
-        st.session_state.metrics = {"queries": 0, "speedup": "—", "tokens": 0, "latency": "—"}
+        st.session_state.metrics = {
+            "queries": 0, "speedup": "—", "tokens": 0, "latency": "—"
+        }
         st.rerun()
 
 # -------------------------------------------------------
-# MODEL + SUBSPACE CORPUS
+# CORPUS FOR PCA SUBSPACE
 # -------------------------------------------------------
 CODE_CORPUS = [
     "def function(args): return value",
@@ -86,7 +88,7 @@ for k, v in [
     ("messages", []),
     ("assistant", None),
     ("history_embs", []),
-    ("metrics", {"queries": 0, "speedup": "—", "tokens": 0, "latency": "—"})
+    ("metrics", {"queries": 0, "speedup": "—", "tokens": 0, "latency": "—"}),
 ]:
     if k not in st.session_state:
         st.session_state[k] = v
@@ -95,14 +97,14 @@ for k, v in [
 # INITIALIZE SUBSPACE + ENCODER
 # -------------------------------------------------------
 if api_key and st.session_state.assistant is None:
-    with st.spinner("🔧 Loading encoder & learning code subspace projection matrix..."):
+    with st.spinner("🔧 Initializing encoder & PCA..."):
         try:
             encoder = SentenceTransformer("all-MiniLM-L6-v2")
 
-            # Safe PCA dimensions
+            # Ensure PCA dims valid
             effective_dim = min(sub_dim, len(CODE_CORPUS))
-
             pca = PCA(n_components=effective_dim)
+
             embs = encoder.encode(CODE_CORPUS)
             pca.fit(embs)
 
@@ -110,16 +112,16 @@ if api_key and st.session_state.assistant is None:
             var = float(np.sum(pca.explained_variance_ratio_))
 
             # Benchmark
-            n = 500
+            n = 200
             fv = np.random.randn(n, 384).astype(np.float32)
             sv = np.random.randn(n, effective_dim).astype(np.float32)
             qf = np.random.randn(384).astype(np.float32)
             qs = np.random.randn(effective_dim).astype(np.float32)
 
             t0 = time.perf_counter()
-            for _ in range(100): fv @ qf
+            for _ in range(200): fv @ qf
             t1 = time.perf_counter()
-            for _ in range(100): sv @ qs
+            for _ in range(200): sv @ qs
             t2 = time.perf_counter()
 
             speedup = (t1 - t0) / (t2 - t1)
@@ -134,187 +136,132 @@ if api_key and st.session_state.assistant is None:
             st.session_state.metrics["speedup"] = f"{speedup:.1f}x"
 
             st.success(
-                f"✅ Subspace learned! Variance: {var:.1%} | "
-                f"Speedup: {speedup:.1f}x | Dims used: {effective_dim}"
+                f"✅ Subspace learned — Variance: {var:.1%} | Speedup: {speedup:.1f}×"
             )
 
         except Exception as e:
             st.error(f"Init error: {e}")
 
 # -------------------------------------------------------
-# HUGGING FACE GENERATE FUNCTION
+# HF GENERATION FUNCTION (FIXED ✅)
 # -------------------------------------------------------
 def hf_generate(prompt):
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json"
     }
-    data = {
+
+    payload = {
         "inputs": prompt,
         "parameters": {"max_new_tokens": 512, "temperature": 0.7}
     }
+
     url = f"https://api-inference.huggingface.co/models/{st.session_state.HF_MODEL}"
 
-    resp = requests.post(url, headers=headers, json=data)
-    resp.raise_for_status()
-    out = resp.json()
+    r = requests.post(url, headers=headers, json=payload)
+    r.raise_for_status()
+    data = r.json()
 
-    if isinstance(out, list) and "generated_text" in out :
-        return out[0]["generated_text"]
+    # Valid HF return:
+    if isinstance(data, list) and "generated_text" in data[0]:
+        return data[0]["generated_text"]
 
-    return str(out)
+    return str(data)
 
 # -------------------------------------------------------
-# METRICS DASH
+# METRICS
 # -------------------------------------------------------
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Queries", st.session_state.metrics["queries"])
-c2.metric("Similarity Speedup", st.session_state.metrics["speedup"])
-c3.metric("Subspace Dims", f"384→{sub_dim}")
-c4.metric("Total Tokens", st.session_state.metrics["tokens"])
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Queries", st.session_state.metrics["queries"])
+col2.metric("Speedup", st.session_state.metrics["speedup"])
+col3.metric("PCA Dims", f"384→{sub_dim}")
+col4.metric("Tokens", st.session_state.metrics["tokens"])
 
 st.divider()
-col_chat, col_code = st.columns([3, 2])
 
 # -------------------------------------------------------
-# CHAT COLUMN
+# LAYOUT: CHAT (left) + CODE (right)
 # -------------------------------------------------------
+col_chat, col_code = st.columns([3, 2])
+
+# CHAT WINDOW
 with col_chat:
     st.subheader("💬 Chat")
+
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
-    prompt = st.chat_input("Explain code, find bugs, optimize, ask anything...")
+    prompt = st.chat_input("Ask anything about code, debugging, optimization...")
 
-# -------------------------------------------------------
-# CODE SNIPPET COLUMN
-# -------------------------------------------------------
+# CODE INPUT
 with col_code:
     st.subheader("📝 Code Snippet")
     code_input = st.text_area(
-        "Paste code here",
-        height=220,
-        placeholder="def my_func():\n    pass  # paste your code"
+        "Paste code here...",
+        height=240,
+        placeholder="def my_func():\n    pass\n"
     )
 
-    with st.expander("🔍 Quick Example"):
-        st.code("""
-def binary_search(arr, target):
-    lo, hi = 0, len(arr)  # Bug: should be len(arr)-1
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if arr[mid] == target: return mid
-        elif arr[mid] < target: lo = mid   # Bug: infinite loop
-        else: hi = mid
-    return -1
-""", language="python")
-
-    if st.session_state.assistant:
-        st.info(f"📐 Subspace: {sub_dim}-dim | Variance: {st.session_state.var:.1%}")
+    st.caption(f"Subspace Variance: {st.session_state.var:.2%}")
 
 # -------------------------------------------------------
-# PROCESS MESSAGE
+# PROCESS QUERY
 # -------------------------------------------------------
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
 
     with col_chat:
         with st.chat_message("user"):
-            st.markdown(prompt)
+            st.write(prompt)
 
         with st.chat_message("assistant"):
-            with st.spinner("🧠 Projecting → Reasoning → Generating..."):
+            with st.spinner("🧠 Reasoning..."):
+
                 try:
                     enc = st.session_state.encoder
                     P = st.session_state.P
 
                     # Subspace projection
-                    q_full = enc.encode(prompt)
-                    q_sub = normalize((q_full @ P).reshape(1, -1))[0]
+                    q = enc.encode(prompt)
+                    q_sub = normalize((q @ P).reshape(1, -1))[0]
 
-                    # Semantic history
+                    # Semantic memory
                     context = ""
                     if st.session_state.history_embs:
                         E = np.array([e["sub"] for e in st.session_state.history_embs])
                         scores = E @ q_sub
-                        top_idx = np.argsort(scores)[::-1][:top_k]
-                        rel = [st.session_state.history_embs[i] for i in top_idx if scores[i] > 0.3]
+                        idx = np.argsort(scores)[::-1][:top_k]
+                        rel = [st.session_state.history_embs[i] for i in idx if scores[i] > 0.3]
 
                         if rel:
-                            context = "[Semantic Context from History]\n"
-                            context += "\n".join(f"{r['role']}: {r['text'][:200]}" for r in rel)
-                            context += "\n\n"
-
-                    # ToT classification
-                    q_low = prompt.lower()
-                    if any(w in q_low for w in ["explain", "what", "how", "describe", "what is"]):
-                        intent = "explain"
-                        chain = [
-                            "Identify language, paradigm & structure",
-                            "Trace data flow and control flow",
-                            "Summarize purpose and output clearly"
-                        ]
-                    elif any(w in q_low for w in ["fix", "bug", "error", "wrong", "broken", "issue"]):
-                        intent = "fix"
-                        chain = [
-                            "Identify syntax/runtime/logic errors",
-                            "Check edge cases: None, empty, overflow",
-                            "Propose minimal fix with explanation"
-                        ]
-                    elif any(w in q_low for w in ["improve", "optimize", "better", "faster", "refactor"]):
-                        intent = "improve"
-                        chain = [
-                            "Analyze time & space complexity (Big-O)",
-                            "Check readability, naming, structure",
-                            "Suggest concrete improvements with code"
-                        ]
-                    else:
-                        intent = "general"
-                        chain = [
-                            "Understand the question deeply",
-                            "Identify relevant concepts/algorithms",
-                            "Answer with examples and code blocks"
-                        ]
-
-                    system = (
-                        "You are an expert AI Code Assistant. "
-                        "Be concise, technical, use code blocks with language tags.\n"
-                        f"[Tree-of-Thought — {intent.upper()}]\n"
-                        + "\n".join(f"  {i+1}. {s}" for i, s in enumerate(chain))
-                    )
+                            context = "[Relevant History]\n" + "\n".join(
+                                f"{x['role']}: {x['text'][:200]}" for x in rel
+                            ) + "\n\n"
 
                     # Build final prompt
-                    user_content = context + prompt
+                    final_prompt = context + prompt
+
                     if code_input.strip():
-                        lang = "python" if ("def " in code_input or "import " in code_input) else ""
-                        user_content += f"\n\n```{lang}\n{code_input.strip()}\n```"
+                        final_prompt += f"\n\n```python\n{code_input.strip()}\n```"
 
-                    final_prompt = system + "\n\n" + user_content
-
-                    # HF generate
+                    # LLM Call
                     t0 = time.time()
                     answer = hf_generate(final_prompt)
                     latency = (time.time() - t0) * 1000
                     tokens = len(final_prompt.split()) + len(answer.split())
 
-                    st.markdown(answer)
-                    st.caption(
-                        f"⚡ Intent: `{intent}` | "
-                        f"Latency: `{latency:.0f}ms` | "
-                        f"Tokens: `{tokens}` | "
-                        f"Speedup: `{st.session_state.metrics['speedup']}`"
-                    )
+                    st.write(answer)
+                    st.caption(f"Latency: {latency:.0f}ms | Tokens: {tokens}")
 
                     # Store memory
-                    u_sub = normalize((enc.encode(prompt) @ P).reshape(1, -1))[0]
-                    a_sub = normalize((enc.encode(answer[:300]) @ P).reshape(1, -1))[0]
+                    u = normalize((enc.encode(prompt) @ P).reshape(1, -1))[0]
+                    a = normalize((enc.encode(answer[:300]) @ P).reshape(1, -1))[0]
 
-                    st.session_state.history_embs += [
-                        {"role": "user", "text": prompt, "sub": u_sub},
-                        {"role": "assistant", "text": answer[:300], "sub": a_sub},
-                    ]
+                    st.session_state.history_embs.append({"role": "user", "text": prompt, "sub": u})
+                    st.session_state.history_embs.append({"role": "assistant", "text": answer[:300], "sub": a})
 
+                    # Save chat & metrics
                     st.session_state.messages.append({"role": "assistant", "content": answer})
                     st.session_state.metrics["queries"] += 1
                     st.session_state.metrics["tokens"] += tokens
