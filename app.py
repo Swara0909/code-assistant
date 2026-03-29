@@ -39,7 +39,7 @@ with st.sidebar:
     api_key = st.secrets.get("HF_API_KEY", "")
     st.text_input("HF API Key (loaded from Streamlit Secrets)", value="✅ Loaded", disabled=True)
 
-    sub_dim = st.select_slider("Subspace Dimensions", options=[64, 128, 256], value=128)
+    sub_dim = st.select_slider("Subspace Dimensions", options=[4, 8, 16], value=16)
     top_k = st.slider("History Context (top-k)", 1, 5, 3)
 
     st.divider()
@@ -99,18 +99,13 @@ if api_key and st.session_state.assistant is None:
         try:
             encoder = SentenceTransformer("all-MiniLM-L6-v2")
 
-            # SAFE PCA dimensions
+            # Safe PCA dimensions
             effective_dim = min(sub_dim, len(CODE_CORPUS))
-            if effective_dim < sub_dim:
-                st.warning(
-                    f"⚠️ Not enough samples ({len(CODE_CORPUS)}) for PCA {sub_dim} dims. "
-                    f"Using {effective_dim} instead."
-                )
 
             pca = PCA(n_components=effective_dim)
-
             embs = encoder.encode(CODE_CORPUS)
             pca.fit(embs)
+
             P = pca.components_.T
             var = float(np.sum(pca.explained_variance_ratio_))
 
@@ -164,8 +159,7 @@ def hf_generate(prompt):
     resp.raise_for_status()
     out = resp.json()
 
-    if isinstance(out, list) and "generated_text" in out[0]:
-        return out[0]["generated_text"]
+    if isinstance(out, list) and "generated_text" in outreturn out[0]["generated_text"]
 
     return str(out)
 
@@ -238,7 +232,7 @@ if prompt:
                     q_full = enc.encode(prompt)
                     q_sub = normalize((q_full @ P).reshape(1, -1))[0]
 
-                    # Semantic history retrieval
+                    # Semantic history
                     context = ""
                     if st.session_state.history_embs:
                         E = np.array([e["sub"] for e in st.session_state.history_embs])
@@ -311,7 +305,7 @@ if prompt:
                         f"Speedup: `{st.session_state.metrics['speedup']}`"
                     )
 
-                    # Save history
+                    # Store memory
                     u_sub = normalize((enc.encode(prompt) @ P).reshape(1, -1))[0]
                     a_sub = normalize((enc.encode(answer[:300]) @ P).reshape(1, -1))[0]
 
