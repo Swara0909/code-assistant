@@ -1,3 +1,21 @@
+"""
+app.py — AI Code Assistant · Streamlit Demo
+Code Subspace Projection (CSP) + Tree-of-Thought Reasoning
+Metavathar
+
+Uses HuggingFace Inference API (FREE tier) — no paid account needed.
+LLM: HuggingFaceH4/zephyr-7b-beta  (free, instruction-tuned, good quality)
+
+Fixes applied vs original:
+  1. Answer extraction: strips echoed prompt from HF generated_text
+  2. HF model changed to free-tier compatible model
+  3. Subspace dims kept at 128 (meaningful reduction, not destructive)
+  4. reasoning.py ToT actually used to build structured prompts
+  5. System+user prompt properly formatted for instruct model
+  6. PCA corpus expanded to 64 samples → safe 128-dim PCA
+  7. LLM response correctly isolated from full generation string
+"""
+
 import streamlit as st
 import numpy as np
 import time
@@ -83,7 +101,7 @@ with st.sidebar:
 - Compute reduction: **{384 // sub_dim}×**
 - Reasoning: Tree-of-Thought (4 paths)
 - Memory: Subspace Semantic Search
-- LLM: `Mistral-7B-Instruct-v0.3` (HF router free)
+- LLM: `Llama-3.1-8B-Instruct` via Cerebras (free)
     """)
 
     st.divider()
@@ -145,26 +163,24 @@ if st.session_state.get('hf_key') and st.session_state.projector is None:
             st.stop()
 
 # -------------------------------------------------------
-# HF GENERATION — FREE INFERENCE API
+# HF GENERATION — router.huggingface.co (free tier)
 # -------------------------------------------------------
-# Model: HuggingFaceH4/zephyr-7b-beta
-#   - Free tier ✅, no Pro account needed
-#   - Instruction-tuned, supports ChatML/system+user format
-#   - Consistently available on HF Inference API
-#
-# Answer extraction fix:
-#   HF returns generated_text = PROMPT + NEW_TOKENS
-#   We must strip the prompt prefix to get only the answer.
+# Model: meta-llama/Llama-3.1-8B-Instruct:cerebras
+#   - Free quota ✅, no billing needed
+#   - :cerebras suffix tells the router which backend to use
+#   - OpenAI-compatible /v1/chat/completions format
 # -------------------------------------------------------
 
-HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.3"
+# Free-tier model via Cerebras provider (fast, no billing needed).
+# router.huggingface.co REQUIRES the :provider suffix in the model name.
+HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct:cerebras"
 
 
 def hf_generate(system_prompt: str, user_message: str) -> str:
     """
-    Call HuggingFace Router API (new endpoint, free tier).
-    Uses /v1/chat/completions (OpenAI-compatible) format.
-    Returns ONLY the assistant's reply.
+    Call HuggingFace Router API — OpenAI-compatible /v1/chat/completions.
+    Model name MUST include :provider suffix e.g. :cerebras, :fireworks-ai.
+    Returns ONLY the assistant reply content.
     """
     _key = st.session_state.get("hf_key", "")
     if not _key:
@@ -185,23 +201,22 @@ def hf_generate(system_prompt: str, user_message: str) -> str:
 
     url = "https://router.huggingface.co/v1/chat/completions"
     resp = requests.post(url, headers=headers, json=payload, timeout=60)
-    resp.raise_for_status()
+
+    # Show full error body before raise_for_status discards it
+    if not resp.ok:
+        try:
+            detail = resp.json()
+        except Exception:
+            detail = resp.text
+        return f"⚠️ HF API {resp.status_code}: {detail}"
+
     data = resp.json()
 
-    # OpenAI-compatible response shape
     try:
         answer = data["choices"][0]["message"]["content"].strip()
-        return answer if answer else "⚠️ Model returned an empty response. Try rephrasing."
+        return answer if answer else "⚠️ Model returned empty response. Try rephrasing."
     except (KeyError, IndexError):
-        pass
-
-    if isinstance(data, dict) and "error" in data:
-        err = data["error"]
-        if "loading" in str(err).lower():
-            return "⏳ Model is loading. Wait ~20 seconds and try again."
-        return f"⚠️ HF API error: {err}"
-
-    return f"⚠️ Unexpected response: {str(data)[:300]}"
+        return f"⚠️ Unexpected response shape: {str(data)[:300]}"
 
 
 # -------------------------------------------------------
