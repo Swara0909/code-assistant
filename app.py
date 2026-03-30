@@ -1,21 +1,3 @@
-"""
-app.py — AI Code Assistant · Streamlit Demo
-Code Subspace Projection (CSP) + Tree-of-Thought Reasoning
-Metavathar
-
-Uses HuggingFace Inference API (FREE tier) — no paid account needed.
-LLM: HuggingFaceH4/zephyr-7b-beta  (free, instruction-tuned, good quality)
-
-Fixes applied vs original:
-  1. Answer extraction: strips echoed prompt from HF generated_text
-  2. HF model changed to free-tier compatible model
-  3. Subspace dims kept at 128 (meaningful reduction, not destructive)
-  4. reasoning.py ToT actually used to build structured prompts
-  5. System+user prompt properly formatted for instruct model
-  6. PCA corpus expanded to 64 samples → safe 128-dim PCA
-  7. LLM response correctly isolated from full generation string
-"""
-
 import streamlit as st
 import numpy as np
 import time
@@ -157,8 +139,6 @@ if st.session_state.get('hf_key') and st.session_state.projector is None:
 #   - :cerebras suffix tells the router which backend to use
 #   - OpenAI-compatible /v1/chat/completions format
 # -------------------------------------------------------
-
-# Free-tier model via Cerebras provider (fast, no billing needed).
 # router.huggingface.co REQUIRES the :provider suffix in the model name.
 HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct:cerebras"
 
