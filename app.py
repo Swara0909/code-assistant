@@ -53,7 +53,7 @@ h1, h2, h3 { color: #38bdf8 !important; }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🧠 AI Code Assistant")
+st.title(" AI Code Assistant")
 st.caption("Code Subspace Projection | Tree-of-Thought Reasoning | Semantic Memory")
 
 # -------------------------------------------------------
