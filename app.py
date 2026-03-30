@@ -62,25 +62,13 @@ st.caption("Code Subspace Projection | Tree-of-Thought Reasoning | Semantic Memo
 with st.sidebar:
     st.header("⚙️ Configuration")
 
-    # HF API key — try secrets first, fallback to manual input
-    try:
-        hf_key = st.secrets["HF_API_KEY"]
-    except (KeyError, FileNotFoundError, AttributeError):
-        hf_key = ""
-
-    if not hf_key:
-        hf_key = st.text_input(
-            "HuggingFace API Key",
-            type="password",
-            placeholder="hf_...",
-            help="Free at huggingface.co/settings/tokens → New token → Read role",
-        )
-
-    if hf_key and hf_key.startswith("hf_"):
-        st.session_state["hf_key"] = hf_key
-        st.success("✅ HF API Key ready")
-    elif hf_key:
-        st.error("❌ Key should start with 'hf_' — check your token")
+    # HF API key — loaded silently from secrets, never exposed to users
+    if "hf_key" not in st.session_state:
+        try:
+            st.session_state["hf_key"] = st.secrets["HF_API_KEY"]
+        except (KeyError, FileNotFoundError, AttributeError):
+            st.session_state["hf_key"] = ""
+            st.error("⚠️ HF_API_KEY missing. Add it to .streamlit/secrets.toml")
 
     # Subspace dim — kept intentionally HIGH to preserve signal
     # We show reduction is *possible*, not that we must destroy info
@@ -166,7 +154,6 @@ if st.session_state.get('hf_key') and st.session_state.projector is None:
 # HF GENERATION — router.huggingface.co (free tier)
 # -------------------------------------------------------
 # Model: meta-llama/Llama-3.1-8B-Instruct:cerebras
-#   - Free quota ✅, no billing needed
 #   - :cerebras suffix tells the router which backend to use
 #   - OpenAI-compatible /v1/chat/completions format
 # -------------------------------------------------------
