@@ -1,4 +1,3 @@
-
 import streamlit as st
 import numpy as np
 import time
@@ -60,6 +59,7 @@ with st.sidebar:
         )
 
     if hf_key and hf_key.startswith("hf_"):
+        st.session_state["hf_key"] = hf_key
         st.success("✅ HF API Key ready")
     elif hf_key:
         st.error("❌ Key should start with 'hf_' — check your token")
@@ -119,7 +119,7 @@ for k, v in [
 # -------------------------------------------------------
 # INITIALIZE PROJECTOR + REASONER
 # -------------------------------------------------------
-if hf_key and st.session_state.projector is None:
+if st.session_state.get('hf_key') and st.session_state.projector is None:
     with st.spinner("🔧 Learning code subspace via PCA..."):
         try:
             encoder = SentenceTransformer("all-MiniLM-L6-v2")
@@ -166,8 +166,11 @@ def hf_generate(system_prompt: str, user_message: str) -> str:
     Uses /v1/chat/completions (OpenAI-compatible) format.
     Returns ONLY the assistant's reply.
     """
+    _key = st.session_state.get("hf_key", "")
+    if not _key:
+        return "⚠️ No HF API key found. Paste your key in the sidebar."
     headers = {
-        "Authorization": f"Bearer {hf_key}",
+        "Authorization": f"Bearer {_key}",
         "Content-Type": "application/json",
     }
     payload = {
@@ -319,5 +322,7 @@ if prompt and st.session_state.projector:
                     import traceback
                     st.code(traceback.format_exc())
 
+elif prompt and not st.session_state.get('hf_key'):
+    st.warning("⚠️ Paste your HF API key in the sidebar first.")
 elif prompt and not st.session_state.projector:
     st.warning("⚠️ System not initialized. Check your HF_API_KEY in Streamlit secrets.")
