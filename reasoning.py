@@ -1,162 +1,164 @@
-"""
-core/reasoning.py — Tree-of-Thought Reasoning & Subspace Memory
-"""
 import numpy as np
-import time
-from dataclasses import dataclass, field
-from typing import List, Dict, Optional
 from sklearn.preprocessing import normalize
+from dataclasses import dataclass, field
+from typing import List, Dict, Optional, Tuple
 
 
-# ─────────────────────────────────────────
-# Tree-of-Thought Reasoner
-# ─────────────────────────────────────────
+# -------------------------------------------------------
+# TREE-OF-THOUGHT REASONING PATHS
+# -------------------------------------------------------
 
-THOUGHT_CHAINS = {
+REASONING_CHAINS = {
     "explain": [
-        "Identify the programming language, paradigm, and structure",
-        "Trace data flow, control flow, and key operations",
-        "Summarize the purpose, output, and use cases clearly",
+        "Step 1 — Identify the core structure and purpose of the code.",
+        "Step 2 — Trace the execution flow step by step.",
+        "Step 3 — Summarize what it does in plain language with an example.",
     ],
     "fix": [
-        "Identify all syntax, runtime, and logic errors",
-        "Check edge cases: empty input, None, overflow, off-by-one",
-        "Propose the minimal correct fix with a clear explanation",
+        "Step 1 — Identify the specific error: syntax, runtime, or logic.",
+        "Step 2 — Check edge cases that could trigger the bug.",
+        "Step 3 — Provide a minimal, correct fix with explanation.",
     ],
     "improve": [
-        "Analyze time complexity (Big-O) and space complexity",
-        "Check readability: naming, structure, Pythonic conventions",
-        "Suggest concrete improvements with before/after code",
+        "Step 1 — Analyze time and space complexity (Big-O).",
+        "Step 2 — Identify readability or maintainability issues.",
+        "Step 3 — Suggest concrete, actionable improvements with code.",
+    ],
+    "write": [
+        "Step 1 — Clarify the requirements and expected inputs/outputs.",
+        "Step 2 — Choose the right data structures and algorithm.",
+        "Step 3 — Write clean, well-commented code with edge case handling.",
     ],
     "general": [
-        "Understand exactly what the user is asking",
-        "Identify relevant concepts, algorithms, and best practices",
-        "Formulate a clear answer with examples and code blocks",
+        "Step 1 — Understand exactly what the user is asking.",
+        "Step 2 — Identify the key concepts involved.",
+        "Step 3 — Answer clearly with a concrete example.",
     ],
 }
 
 INTENT_KEYWORDS = {
-    "explain": ["explain", "what does", "how does", "describe", "what is", "tell me about"],
-    "fix":     ["fix", "bug", "error", "wrong", "broken", "issue", "fail", "crash", "exception"],
-    "improve": ["improve", "optimize", "better", "faster", "refactor", "clean", "efficient"],
-}
-
-LANGUAGE_SIGNALS = {
-    "Python":     ["def ", "import ", "elif ", ":"],
-    "JavaScript": ["function", "=>", "const ", "let ", "var "],
-    "Java":       ["public class", "void ", "System.out"],
-    "C/C++":      ["#include", "int main", "cout", "->"],
-    "SQL":        ["SELECT", "FROM", "WHERE", "INSERT", "UPDATE"],
-    "TypeScript": ["interface ", ": string", ": number", ": boolean"],
-    "Rust":       ["fn ", "let mut", "impl ", "->"],
-    "Go":         ["func ", "package main", ":="],
+    "explain": ["explain", "what does", "how does", "describe", "understand", "walk me through", "what is"],
+    "fix":     ["fix", "error", "bug", "debug", "not working", "broken", "wrong", "fail", "exception", "crash"],
+    "improve": ["optimize", "improve", "faster", "refactor", "clean", "better", "efficiency", "performance", "reduce"],
+    "write":   ["write", "create", "generate", "implement", "make", "build", "code for"],
 }
 
 
 class TreeOfThoughtReasoner:
     """
-    Generates 3 reasoning paths in code subspace.
-    Classifies intent, detects language, builds ToT chain.
+    Detects user intent and builds a structured reasoning scaffold
+    that guides the LLM toward a better, more structured answer.
     """
 
-    def classify_intent(self, query: str) -> str:
+    def detect_intent(self, query: str) -> str:
         q = query.lower()
         for intent, keywords in INTENT_KEYWORDS.items():
-            if any(k in q for k in keywords):
+            if any(kw in q for kw in keywords):
                 return intent
         return "general"
 
-    def detect_language(self, code: str) -> str:
-        if not code.strip():
-            return "unknown"
-        for lang, signals in LANGUAGE_SIGNALS.items():
-            if any(s in code for s in signals):
-                return lang
-        return "Code"
+    def build_prompt(
+        self,
+        query: str,
+        code_snippet: str = "",
+        memory_context: str = "",
+    ) -> Tuple[str, str, List[str]]:
+        """
+        Returns (system_prompt, user_message, reasoning_steps).
+        The system + user are passed to the LLM separately for clarity.
+        """
+        intent = self.detect_intent(query)
+        steps = REASONING_CHAINS[intent]
 
-    def generate(self, query: str, code: str = "") -> Dict:
-        intent = self.classify_intent(query)
-        language = self.detect_language(code)
-        chain = THOUGHT_CHAINS[intent]
-
-        system_addon = (
-            f"\n[Tree-of-Thought Reasoning — {intent.upper()}]\n"
-            + "\n".join(f"  {i+1}. {s}" for i, s in enumerate(chain))
-            + "\n\nFollow this reasoning chain. Be concise, technical, "
-              "use code blocks with language tags.\n"
+        system = (
+            "You are an expert AI Code Assistant. "
+            "You help developers understand, debug, improve, and write code. "
+            "Always reason step by step. Be precise, helpful, and concise. "
+            "Format code blocks with triple backticks and the language name."
         )
-        return {
-            "intent": intent,
-            "language": language,
-            "chain": chain,
-            "system_addon": system_addon,
-        }
+
+        # Reasoning scaffold injected into the user turn
+        reasoning_scaffold = "\n".join(f"[{s}]" for s in steps)
+
+        user_parts = []
+
+        if memory_context:
+            user_parts.append(f"[Relevant conversation context]\n{memory_context}\n")
+
+        user_parts.append(f"[User Question]\n{query}")
+
+        if code_snippet.strip():
+            user_parts.append(f"\n[Code to analyze]\n```\n{code_snippet.strip()}\n```")
+
+        user_parts.append(
+            f"\n[Reasoning approach — follow these steps]\n{reasoning_scaffold}\n\n"
+            f"Now provide a complete, well-structured answer:"
+        )
+
+        user_message = "\n".join(user_parts)
+        return system, user_message, steps
 
 
-# ─────────────────────────────────────────
-# Subspace Memory
-# ─────────────────────────────────────────
+# -------------------------------------------------------
+# SUBSPACE SEMANTIC MEMORY
+# -------------------------------------------------------
 
 @dataclass
-class Message:
-    role: str
-    content: str
-    sub_embedding: Optional[np.ndarray] = None
-    timestamp: float = field(default_factory=time.time)
+class MemoryEntry:
+    role: str          # "user" or "assistant"
+    text: str
+    sub_emb: np.ndarray   # projected, normalized embedding
 
 
 class SubspaceMemory:
     """
-    Conversation memory with semantic search in 128-dim code subspace.
-    Combines RECENT (temporal) + RELEVANT (semantic) retrieval.
+    Stores chat history as projected subspace embeddings.
+    Retrieves top-k most semantically relevant past turns
+    using cosine similarity (all embeddings are L2-normalized).
     """
 
-    def __init__(self, projector, max_size: int = 100):
-        self.projector = projector
-        self.max_size = max_size
-        self.messages: List[Message] = []
-        self._emb_matrix: Optional[np.ndarray] = None
+    def __init__(self, max_entries: int = 100):
+        self.entries: List[MemoryEntry] = []
+        self.max_entries = max_entries
 
-    def add(self, role: str, content: str):
-        sub = self.projector.encode_and_project(content[:500])
-        msg = Message(role=role, content=content, sub_embedding=sub)
-        self.messages.append(msg)
+    def add(self, role: str, text: str, sub_emb: np.ndarray):
+        """Store a new memory entry."""
+        entry = MemoryEntry(role=role, text=text, sub_emb=sub_emb)
+        self.entries.append(entry)
+        # Prune oldest if over limit
+        if len(self.entries) > self.max_entries:
+            self.entries = self.entries[-self.max_entries:]
 
-        if self._emb_matrix is None:
-            self._emb_matrix = sub.reshape(1, -1)
-        else:
-            self._emb_matrix = np.vstack([self._emb_matrix, sub])
-
-        if len(self.messages) > self.max_size:
-            self.messages = self.messages[-self.max_size:]
-            self._emb_matrix = self._emb_matrix[-self.max_size:]
-
-    def retrieve(self, query: str, top_k: int = 3, threshold: float = 0.3) -> List[Message]:
-        if not self.messages or self._emb_matrix is None:
+    def retrieve(self, query_emb: np.ndarray, top_k: int = 3, min_score: float = 0.25) -> List[MemoryEntry]:
+        """
+        Return top_k entries most similar to query_emb.
+        Both query_emb and stored embeddings must be L2-normalized.
+        """
+        if not self.entries:
             return []
-        q_sub = self.projector.encode_and_project(query)
-        scores = self._emb_matrix @ q_sub
+
+        matrix = np.array([e.sub_emb for e in self.entries])  # (N, k)
+        scores = matrix @ query_emb                            # cosine sim (normalized)
+
         top_idx = np.argsort(scores)[::-1][:top_k]
-        return [self.messages[i] for i in top_idx if scores[i] > threshold]
+        return [
+            self.entries[i]
+            for i in top_idx
+            if scores[i] >= min_score
+        ]
 
-    def recent(self, n: int = 6) -> List[Message]:
-        return self.messages[-n:]
-
-    def build_context(self, query: str, top_k: int = 2) -> str:
-        recent = self.recent(4)
-        relevant = self.retrieve(query, top_k=top_k)
-        seen, combined = set(), []
-        for m in recent + relevant:
-            key = m.content[:60]
-            if key not in seen:
-                seen.add(key)
-                combined.append(m)
-        if not combined:
+    def format_context(self, entries: List[MemoryEntry], max_chars: int = 300) -> str:
+        """Format retrieved entries as a readable context block."""
+        if not entries:
             return ""
-        lines = ["[Conversation Context — Subspace Memory]\n"]
-        for m in combined[-5:]:
-            lines.append(f"{m.role.upper()}: {m.content[:300]}")
-        return "\n".join(lines) + "\n\n"
+        lines = []
+        for e in entries:
+            truncated = e.text[:max_chars] + ("..." if len(e.text) > max_chars else "")
+            lines.append(f"{e.role.capitalize()}: {truncated}")
+        return "\n".join(lines)
+
+    def clear(self):
+        self.entries.clear()
 
     def __len__(self):
-        return len(self.messages)
+        return len(self.entries)
