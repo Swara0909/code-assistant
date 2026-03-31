@@ -56,8 +56,8 @@ with st.sidebar:
     # We show reduction is *possible*, not that we must destroy info
     sub_dim = st.select_slider(
         "Subspace Dimensions",
-        options=[64, 96, 128],
-        value=128,
+        options=[64, 128, 192, 256, 320, 384],
+        value=st.session_state.sub_dim,
         help="128 → 3× reduction vs 384-dim full space. Higher = more variance preserved."
     )
 
