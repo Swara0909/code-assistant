@@ -37,7 +37,18 @@ h1, h2, h3 { color: #38bdf8 !important; }
 
 st.title(" AI Code Assistant")
 st.caption("Code Subspace Projection | Tree-of-Thought Reasoning | Semantic Memory")
-
+# Added this BEFORE the sidebar block
+for k, v in [
+    ("messages", []),
+    ("projector", None),
+    ("reasoner", None),
+    ("memory", None),
+    ("sub_dim", 128),  # ← add this
+    ("top_k", 3),      # ← and this
+    ("metrics", {"queries": 0, "speedup": "—", "tokens": 0, "latency": "—", "variance": "—"}),
+]:
+    if k not in st.session_state:
+        st.session_state[k] = v
 # -------------------------------------------------------
 # SIDEBAR
 # -------------------------------------------------------
@@ -55,13 +66,14 @@ with st.sidebar:
     # Subspace dim — kept intentionally HIGH to preserve signal
     # We show reduction is *possible*, not that we must destroy info
     sub_dim = st.select_slider(
-        "Subspace Dimensions",
-        options=[64, 128, 192, 256, 320, 384],
-        value=st.session_state.sub_dim,
-        help="128 → 3× reduction vs 384-dim full space. Higher = more variance preserved."
-    )
+    "Subspace Dimensions",
+    options=[64, 128, 192, 256, 320, 384],
+    value=st.session_state.sub_dim,
+    key="sub_dim",   # ← this auto-syncs to session_state.sub_dim
+    help="128 → 3× reduction vs 384-dim full space. Higher = more variance preserved."
+)
 
-    top_k = st.slider("History Context (top-k)", 1, 5, 3)
+    top_k = st.slider("History Context (top-k)", 1, 10, st.session_state.top_k, key="top_k")
 
     st.divider()
     st.markdown("**📐 Architecture**")
